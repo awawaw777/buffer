@@ -1,23 +1,48 @@
-<Project Sdk="Microsoft.NET.Sdk">
+using System;
+using System.IO;
+using System.Windows.Forms;
 
-  <PropertyGroup>
-    <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
-    <UseWindowsForms>true</UseWindowsForms>
-    <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <RootNamespace>StaffingSchedule</RootNamespace>
-    <AssemblyName>ШтатноеРасписание</AssemblyName>
-    <PlatformTarget>x64</PlatformTarget>
-    <Prefer32Bit>false</Prefer32Bit>
-  </PropertyGroup>
+namespace StaffingSchedule;
 
-  <ItemGroup>
-    <PackageReference Include="System.Data.OleDb" Version="8.0.0" />
+internal static class Program
+{
+    [STAThread]
+    private static void Main()
+    {
+        ApplicationConfiguration.Initialize();
 
-    <None Update="ШтатноеРасписание.accdb">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
-  </ItemGroup>
+        string template = Path.Combine(
+            AppContext.BaseDirectory,
+            "ШтатноеРасписание.accdb");
 
-</Project>
+        string folder = Path.Combine(
+            Environment.GetFolderPath(
+                Environment.SpecialFolder.LocalApplicationData),
+            "ШтатноеРасписание");
+
+        Directory.CreateDirectory(folder);
+
+        string database = Path.Combine(
+            folder,
+            "ШтатноеРасписание.accdb");
+
+        if (!File.Exists(database))
+            File.Copy(template, database);
+
+        try
+        {
+            var store = new DataStore(database);
+            store.Initialize();
+
+            Application.Run(new MainForm(store));
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                $"Не удалось запустить приложение.\n\n{ex.Message}",
+                "Ошибка запуска",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
+    }
+}

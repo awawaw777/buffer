@@ -1,264 +1,149 @@
-using System.Data;
-using System.Data.OleDb;
-using System.IO;
-
-namespace StaffingSchedule;
-
-internal sealed class DataStore
+private void RunQuery()
 {
-    public string DatabasePath { get; }
-
-    public DataStore(string databasePath)
+    try
     {
-        DatabasePath = databasePath;
-    }
+        int index = _queryBox.SelectedIndex;
+        DataTable table;
 
-    private OleDbConnection OpenConnection()
-    {
-        if (!File.Exists(DatabasePath))
-            throw new FileNotFoundException(
-                "Файл базы Access не найден.",
-                DatabasePath);
-
-        Exception? lastError = null;
-
-        foreach (string provider in new[]
+        switch (index)
         {
-            "Microsoft.ACE.OLEDB.16.0",
-            "Microsoft.ACE.OLEDB.12.0"
-        })
-        {
-            try
-            {
-                var connection = new OleDbConnection(
-                    $"Provider={provider};" +
-                    $"Data Source={DatabasePath};" +
-                    "Persist Security Info=False;");
+            case 0:
+                table = _store.SavedSelect(
+                    "Q01_Departments_Office50");
+                break;
 
-                connection.Open();
-                return connection;
-            }
-            catch (Exception ex)
-            {
-                lastError = ex;
-            }
+            case 1:
+                table = _store.SavedSelect(
+                    "Q02_StaffUnits_Salary3000_5000");
+                break;
+
+            case 2:
+                table = _store.SavedSelect(
+                    "Q03_StaffUnits_EngineerTechnician");
+                break;
+
+            case 3:
+                if (string.IsNullOrWhiteSpace(_parameterOne.Text))
+                {
+                    ShowError("Введите название должности.");
+                    return;
+                }
+
+                table = _store.SavedSelect(
+                    "Q04_StaffUnits_ByTitle",
+                    _parameterOne.Text.Trim().ToLowerInvariant());
+                break;
+
+            case 4:
+                if (!double.TryParse(
+                        _parameterOne.Text,
+                        NumberStyles.Float,
+                        CultureInfo.CurrentCulture,
+                        out double low) ||
+                    !double.TryParse(
+                        _parameterTwo.Text,
+                        NumberStyles.Float,
+                        CultureInfo.CurrentCulture,
+                        out double high) ||
+                    low > high || low < 0 || high > 100)
+                {
+                    ShowError("Введите корректный диапазон от 0 до 100.");
+                    return;
+                }
+
+                table = _store.SavedSelect(
+                    "Q05_Departments_Workshop_Range",
+                    low,
+                    high);
+                break;
+
+            case 5:
+                table = _store.SavedSelect(
+                    "Q06_Distribution_Salary");
+                break;
+
+            case 6:
+                table = _store.SavedSelect(
+                    "Q07_AvgSalaryByTitle");
+                break;
+
+            case 7:
+                table = _store.SavedSelect(
+                    "Q08_BonusByDepartmentType");
+                break;
+
+            case 8:
+                if (!Confirm(
+                    "Создать таблицу подразделений типа «цех»?"))
+                    return;
+
+                _store.ExecuteSaved(
+                    "Q09_Create_Departments_Workshops");
+
+                table = _store.SavedSelect(
+                    "Q09_Result_Departments_Workshops");
+                break;
+
+            case 9:
+                if (!Confirm(
+                    "Создать копию таблицы штатных единиц?"))
+                    return;
+
+                _store.ExecuteSaved(
+                    "Q10_Create_StaffUnits_Copy");
+
+                table = _store.SavedSelect(
+                    "Q10_Result_StaffUnits_Copy");
+                break;
+
+            case 10:
+                if (!Confirm(
+                    "Удалить записи с надбавкой выше 50%?"))
+                    return;
+
+                int deleted = _store.ExecuteSaved(
+                    "Q11_Delete_CopyBonusAbove50");
+
+                table = _store.SavedSelect(
+                    "Q10_Result_StaffUnits_Copy");
+
+                _status.Text =
+                    $"Запрос 11 выполнен · удалено строк: {deleted}";
+                break;
+
+            case 11:
+                if (!Confirm(
+                    "Повысить оклады бухгалтеров на 20%?"))
+                    return;
+
+                int changed = _store.ExecuteSaved(
+                    "Q12_Raise_Accountants20");
+
+                table = _store.SavedSelect(
+                    "Q10_Result_StaffUnits_Copy");
+
+                _status.Text =
+                    $"Запрос 12 выполнен · изменено строк: {changed}";
+                break;
+
+            default:
+                return;
         }
 
-        throw new InvalidOperationException(
-            "Не найден Microsoft Access Database Engine.",
-            lastError);
-    }
+        _resultsGrid.DataSource = table;
 
-    public void Initialize()
-    {
-        using var connection = OpenConnection();
-    }
-
-    private static string ConvertParameters(
-        string sql,
-        (string Name, object? Value)[] parameters)
-    {
-        foreach (var parameter in parameters)
-            sql = sql.Replace(parameter.Name, "?");
-
-        return sql;
-    }
-
-    private static void AddParameters(
-        OleDbCommand command,
-        (string Name, object? Value)[] parameters)
-    {
-        foreach (var parameter in parameters)
+        if (index < 10)
         {
-            command.Parameters.AddWithValue(
-                "?",
-                parameter.Value ?? DBNull.Value);
+            _status.Text =
+                $"Запрос {index + 1} выполнен · строк: {table.Rows.Count}";
         }
-    }
 
-    private static void AddValues(
-        OleDbCommand command,
-        object?[] values)
+        _tabs.SelectedIndex = 4;
+    }
+    catch (Exception ex)
     {
-        foreach (object? value in values)
-        {
-            command.Parameters.AddWithValue(
-                "?",
-                value ?? DBNull.Value);
-        }
+        ShowError(
+            "Не удалось выполнить запрос.\n" +
+            ex.Message);
     }
-
-    public DataTable Query(
-        string sql,
-        params (string Name, object? Value)[] parameters)
-    {
-        using var connection = OpenConnection();
-        using var command = connection.CreateCommand();
-
-        command.CommandText = ConvertParameters(sql, parameters);
-        AddParameters(command, parameters);
-
-        using var reader = command.ExecuteReader();
-
-        var table = new DataTable();
-        table.Load(reader);
-        return table;
-    }
-
-    public int Execute(
-        string sql,
-        params (string Name, object? Value)[] parameters)
-    {
-        using var connection = OpenConnection();
-        using var command = connection.CreateCommand();
-
-        command.CommandText = ConvertParameters(sql, parameters);
-        AddParameters(command, parameters);
-
-        return command.ExecuteNonQuery();
-    }
-
-    public DataTable SavedSelect(
-        string queryName,
-        params object?[] values)
-    {
-        using var connection = OpenConnection();
-
-        using var command = new OleDbCommand(
-            queryName,
-            connection)
-        {
-            CommandType = CommandType.StoredProcedure
-        };
-
-        AddValues(command, values);
-
-        using var reader = command.ExecuteReader();
-
-        var table = new DataTable();
-        table.Load(reader);
-        return table;
-    }
-
-    public int ExecuteSaved(
-        string queryName,
-        params object?[] values)
-    {
-        using var connection = OpenConnection();
-
-        using var command = new OleDbCommand(
-            queryName,
-            connection)
-        {
-            CommandType = CommandType.StoredProcedure
-        };
-
-        AddValues(command, values);
-
-        return command.ExecuteNonQuery();
-    }
-
-    public DataTable Departments() => Query("""
-        SELECT
-            Id AS [Код],
-            [Name] AS [Подразделение],
-            [Type] AS [Тип],
-            HazardBonusPercent AS [Надбавка за вредность, %]
-        FROM Departments
-        ORDER BY [Name]
-        """);
-
-    public DataTable StaffUnits() => Query("""
-        SELECT
-            Id AS [Код],
-            Title AS [Название должности],
-            BaseSalary AS [Оклад, ₽],
-            IrregularBonusPercent AS
-                [Надбавка за ненормированный день, %],
-            VacationDays AS [Отпуск, дней]
-        FROM StaffUnits
-        ORDER BY Title, Id
-        """);
-
-    public DataTable DepartmentChoices() => Query("""
-        SELECT
-            Id,
-            [Name] AS [Name]
-        FROM Departments
-        ORDER BY [Name]
-        """);
-
-    public DataTable StaffChoices() => Query("""
-        SELECT
-            Id,
-            Title & ' — ' &
-            Format(BaseSalary, '0.00') & ' ₽' AS [Name]
-        FROM StaffUnits
-        ORDER BY Title, BaseSalary
-        """);
-
-    public DataTable Distribution(int? departmentId) => Query("""
-        SELECT
-            x.Id AS [Код распределения],
-            x.DepartmentId AS [Код подразделения],
-            x.StaffUnitId AS [Код штатной единицы],
-            d.[Name] AS [Подразделение],
-            d.[Type] AS [Тип подразделения],
-            s.Title AS [Должность],
-            s.BaseSalary AS [Оклад, ₽]
-        FROM
-            (Distribution AS x
-            INNER JOIN Departments AS d
-                ON d.Id = x.DepartmentId)
-            INNER JOIN StaffUnits AS s
-                ON s.Id = x.StaffUnitId
-        WHERE (? IS NULL OR x.DepartmentId = ?)
-        ORDER BY d.[Name], s.Title, x.Id
-        """,
-        ("$department", departmentId),
-        ("$department", departmentId));
-
-    public DataTable ReportStaffUnits() => Query("""
-        SELECT
-            Id AS [Код штатной единицы],
-            Title AS [Название должности],
-            BaseSalary AS [Должностной оклад, ₽],
-            IrregularBonusPercent AS [Процент надбавки 2],
-            VacationDays AS [Отпуск, дней]
-        FROM StaffUnits
-        ORDER BY Title, Id
-        """);
-
-    public DataTable ReportDistribution() => Query("""
-        SELECT
-            d.[Name] AS [Подразделение],
-            d.[Type] AS [Тип подразделения],
-            d.HazardBonusPercent AS [Процент надбавки 1],
-            s.Title AS [Название должности],
-            s.BaseSalary AS [Оклад, ₽],
-            s.IrregularBonusPercent AS [Процент надбавки 2],
-            s.VacationDays AS [Отпуск, дней],
-            Round(
-                s.BaseSalary *
-                (1 + d.HazardBonusPercent / 100 +
-                s.IrregularBonusPercent / 100), 2
-            ) AS [Начислено, ₽],
-            Round(
-                s.BaseSalary *
-                (1 + d.HazardBonusPercent / 100 +
-                s.IrregularBonusPercent / 100) * 0.13, 2
-            ) AS [НДФЛ 13%, ₽],
-            Round(
-                s.BaseSalary *
-                (1 + d.HazardBonusPercent / 100 +
-                s.IrregularBonusPercent / 100) * 0.87, 2
-            ) AS [К выплате, ₽]
-        FROM
-            (Distribution AS x
-            INNER JOIN Departments AS d
-                ON d.Id = x.DepartmentId)
-            INNER JOIN StaffUnits AS s
-                ON s.Id = x.StaffUnitId
-        ORDER BY d.[Name], s.Title, x.Id
-        """);
 }
